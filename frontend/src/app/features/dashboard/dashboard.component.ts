@@ -168,6 +168,17 @@ interface Once { equipo: string; formacion: string; campo: EnCampo[]; banca: EnB
         <section class="next vacio"><p class="muted">Sin próximos partidos programados.</p></section>
       }
 
+      <!-- Partido adelantado de una jornada lejana: su once hay que mandarlo antes
+           de que se juegue, aunque la próxima sea otra. partido_adelantado_se_alinea_antes.sql -->
+      @for (g of avisosAdelanto(); track g.jornadaId) {
+        <section class="adel">
+          <p><b>Partido adelantado de la Jornada {{ g.numero }}:</b> {{ g.partidos.join(' y ') }}.
+            Si quieres a jugadores de esos clubes en la Jornada {{ g.numero }}, manda ese once antes:
+            en cuanto empieza su partido se quedan fijos y el resto lo cambias hasta que cierre.</p>
+          <a class="btn" routerLink="/alineacion" [queryParams]="{ jornada: g.jornadaId }">Alinear la Jornada {{ g.numero }}</a>
+        </section>
+      }
+
       <!-- Los dos onces, uno en cada columna, en tabla: una fila por jugador
            y todas del mismo alto, que las píldoras de ancho variable mareaban.
            Este bloque es el once de la jornada que VIENE, no el que esta
@@ -286,6 +297,10 @@ interface Once { equipo: string; formacion: string; campo: EnCampo[]; banca: EnB
     .next { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
       padding: 20px; margin-bottom: 14px; }
     .next.vacio { padding: 26px; text-align: center; }
+    .adel { background: var(--surface); border: 1px solid var(--bad); border-radius: var(--r);
+      padding: 14px 18px; margin-bottom: 14px; }
+    .adel p { margin: 0 0 10px; font-size: var(--t-sm); line-height: 1.45; }
+    .adel b { color: var(--bad); }
     .nh { display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
       padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
     .jlbl { font-size: var(--t-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .16em; color: var(--accent); }
@@ -554,6 +569,18 @@ export class DashboardComponent implements OnInit, OnDestroy {
     return !b.cubre.length || (b.cubre.length === 1 && b.cubre[0] === b.pos) ? null : b.cubre;
   }
 
+  /** Partidos adelantados por jugar pronto, agrupados por su jornada. */
+  adelantos = signal<{ jornadaId: string; numero: number; local: string; visitante: string; fecha: string }[]>([]);
+  avisosAdelanto = computed(() => {
+    const por = new Map<string, { jornadaId: string; numero: number; partidos: string[] }>();
+    for (const a of this.adelantos()) {
+      const g = por.get(a.jornadaId) ?? { jornadaId: a.jornadaId, numero: a.numero, partidos: [] };
+      g.partidos.push(`${a.local} - ${a.visitante} (${this.fechaLarga(a.fecha)})`);
+      por.set(a.jornadaId, g);
+    }
+    return [...por.values()];
+  });
+
   constructor(private falm: FalmService) {}
   ngOnDestroy() { if (this.timer) clearInterval(this.timer); }
 
@@ -746,6 +773,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
         const comps = await this.falm.competiciones();
         const liga = comps.find((c) => c.tipo === 'LIGA') ?? comps[0];
         if (liga) {
+          // Un extra: si falla, Inicio se ve igual pero sin el aviso.
+          this.falm.jornadas(liga.id).then((js) => this.falm.partidosAdelantados(js))
+            .then((a) => this.adelantos.set(a)).catch(() => {});
           const clas = await this.falm.clasificacion(liga.id);
           const mia = clas.find((fila) => fila.equipo_falm_id === eq.id);
           if (mia) this.resumen.set({ pos: mia.posicion, total: clas.length, pts: mia.puntos_clasificacion });

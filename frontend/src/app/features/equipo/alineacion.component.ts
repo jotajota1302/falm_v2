@@ -4,7 +4,7 @@ import {
   Alineado, AlineacionGuardada, Competicion, ContextoActivo, Equipo, FalmService, FORMACIONES,
   ItemPlantilla, JornadaFalm, PartidoDeJornada,
 } from '../../core/falm.service';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FutCardComponent } from '../../shared/fut-card.component';
 
 const ETI: Record<string, string> = { PORTERO: 'Portero', DEFENSA: 'Defensa', MEDIO: 'Medio', DELANTERO: 'Delantero' };
@@ -993,7 +993,7 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     return this.plantilla().filter((j) => j.posicion === p.pos);
   });
 
-  constructor(private falm: FalmService) {}
+  constructor(private falm: FalmService, private route: ActivatedRoute) {}
 
   etiqueta(t: string) { return t === 'CHAMPIONS' ? 'Champions' : t === 'CLAUSURA' ? 'Clausura' : 'Liga'; }
   etiquetaPos(p: string) { return ETI[p] ?? p; }
@@ -1196,6 +1196,9 @@ export class AlineacionComponent implements OnInit, OnDestroy {
       this.competiciones.set(conCalendario.length ? conCalendario : comps);
       const liga = this.competiciones().find((c) => c.tipo === 'LIGA') ?? this.competiciones()[0];
       if (liga) await this.seleccionarCompeticion(liga.id);
+      // Desde el aviso de Inicio de un partido adelantado: ?jornada=<id> abre esa.
+      const pedida = this.route.snapshot.queryParamMap.get('jornada');
+      if (pedida && pedida !== this.jornada()?.id) this.irAJornadaId(pedida);
     } catch (e: any) { this.aviso.set(e?.message ?? 'Error'); }
     finally { this.cargando.set(false); }
   }
