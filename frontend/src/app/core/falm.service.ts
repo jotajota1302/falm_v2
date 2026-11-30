@@ -459,24 +459,42 @@ export class FalmService {
       .eq('equipo_falm_id', equipoId)
       .is('fecha_baja', null);
     if (error) throw error;
-    return (data ?? []).map((p: any) => {
-      const a = p.activo;
-      const esDefensa = a.tipo === 'DEFENSA';
-      return {
-        activo_id: a.id,
-        tipo: a.tipo,
-        posicion: esDefensa ? 'PORTERO' : a.jugador_lfp?.posicion,
-        nombre: esDefensa
-          ? `Portería ${a.equipo_lfp?.nombre ?? ''}`.trim()
-          : `${a.jugador_lfp?.nombre ?? ''} ${a.jugador_lfp?.apellido ?? ''}`.trim(),
-        club: esDefensa ? a.equipo_lfp?.nombre ?? '' : a.jugador_lfp?.equipo_lfp?.nombre ?? '',
-        precio: p.precio,
-        foto: esDefensa ? null : a.jugador_lfp?.foto,
-        escudo: esDefensa ? a.equipo_lfp?.escudo : a.jugador_lfp?.equipo_lfp?.escudo,
-        ext_id: esDefensa ? null : a.jugador_lfp?.ext_id,
-        club_id: esDefensa ? a.equipo_lfp?.id : a.jugador_lfp?.equipo_lfp?.id,
-      } as ItemPlantilla;
-    });
+    return (data ?? []).map((p: any) => this.aItemPlantilla(p.activo, p.precio));
+  }
+
+  /**
+   * Activos sueltos con la misma forma que la plantilla. Es para el once de una
+   * jornada con partido adelantado: quien quedó congelado en él sigue contando
+   * aunque ya no sea tuyo, y la pantalla tiene que poder enseñarlo y reenviarlo.
+   */
+  async activosComoPlantilla(ids: string[]): Promise<ItemPlantilla[]> {
+    if (!ids.length) return [];
+    const { data, error } = await this.sb.client
+      .from('activo')
+      .select('id, tipo, precio_mercado, ' +
+        'jugador_lfp:jugador_lfp_id (nombre, apellido, posicion, foto, ext_id, equipo_lfp:equipo_lfp_id (id, nombre, tla, escudo)), ' +
+        'equipo_lfp:equipo_lfp_id (id, nombre, tla, escudo)')
+      .in('id', ids);
+    if (error) throw error;
+    return (data ?? []).map((a: any) => this.aItemPlantilla(a, a.precio_mercado));
+  }
+
+  private aItemPlantilla(a: any, precio: number): ItemPlantilla {
+    const esDefensa = a.tipo === 'DEFENSA';
+    return {
+      activo_id: a.id,
+      tipo: a.tipo,
+      posicion: esDefensa ? 'PORTERO' : a.jugador_lfp?.posicion,
+      nombre: esDefensa
+        ? `Portería ${a.equipo_lfp?.nombre ?? ''}`.trim()
+        : `${a.jugador_lfp?.nombre ?? ''} ${a.jugador_lfp?.apellido ?? ''}`.trim(),
+      club: esDefensa ? a.equipo_lfp?.nombre ?? '' : a.jugador_lfp?.equipo_lfp?.nombre ?? '',
+      precio,
+      foto: esDefensa ? null : a.jugador_lfp?.foto,
+      escudo: esDefensa ? a.equipo_lfp?.escudo : a.jugador_lfp?.equipo_lfp?.escudo,
+      ext_id: esDefensa ? null : a.jugador_lfp?.ext_id,
+      club_id: esDefensa ? a.equipo_lfp?.id : a.jugador_lfp?.equipo_lfp?.id,
+    } as ItemPlantilla;
   }
 
   /**
@@ -560,6 +578,44 @@ export class FalmService {
    * semanas: el Levante - Athletic de la J2 se fue al 21 de octubre. Sin decirlo
    * en pantalla, la jornada parece rota.
    */
+  /**
+   * Partidos adelantados por jugar: los de una jornada que se juegan antes de que
+   * cierre la anterior (Supercopa y compañía). Sus jugadores solo cuentan si ya
+   * estaban en el once de esa jornada al empezar, así que hay que avisar antes.
+   * Mira las dos próximas semanas, que es cuando sirve de algo el aviso.
+   */
+  async partidosAdelantados(jornadas: JornadaFalm[]): Promise<
+    { jornadaId: string; numero: number; local: string; visitante: string; fecha: string }[]> {
+    const hasta = new Date(Date.now() + 14 * 86400000).toISOString();
+    const { data, error } = await this.sb.client
+      .from('partido_lfp')
+      .select('fecha, jornada_lfp_id, local:local_id (nombre), visitante:visitante_id (nombre)')
+      .neq('estado', 'FINISHED')
+      .gte('fecha', new Date().toISOString())
+      .lte('fecha', hasta)
+      .order('fecha');
+    if (error) throw error;
+    const filas: any[] = data ?? [];
+    if (!filas.length) return [];
+    const { data: mapeo, error: e2 } = await this.sb.client
+      .from('mapeo_jornada').select('jornada_falm_id, jornada_lfp_id')
+      .in('jornada_lfp_id', [...new Set(filas.map((p) => p.jornada_lfp_id))]);
+    if (e2) throw e2;
+    const orden = [...jornadas].sort((a, b) => a.numero - b.numero);
+    const out: { jornadaId: string; numero: number; local: string; visitante: string; fecha: string }[] = [];
+    for (const p of filas) {
+      for (const m of (mapeo ?? []) as any[]) {
+        if (m.jornada_lfp_id !== p.jornada_lfp_id) continue;
+        const i = orden.findIndex((j) => j.id === m.jornada_falm_id);
+        const abre = i > 0 ? orden[i - 1].fecha : null;
+        if (i < 0 || !abre || new Date(p.fecha) >= new Date(abre)) continue;
+        out.push({ jornadaId: orden[i].id, numero: orden[i].numero,
+                   local: p.local?.nombre ?? '?', visitante: p.visitante?.nombre ?? '?', fecha: p.fecha });
+      }
+    }
+    return out;
+  }
+
   async partidosPorJugar(jornadaFalmId: string): Promise<{ local: string; visitante: string; fecha: string | null }[]> {
     const { data: mapeo, error: e1 } = await this.sb.client
       .from('mapeo_jornada').select('jornada_lfp_id').eq('jornada_falm_id', jornadaFalmId);

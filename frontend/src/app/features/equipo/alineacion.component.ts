@@ -105,6 +105,20 @@ const LINEAS = ['DEFENSA', 'MEDIO', 'DELANTERO'];
         }
       }
 
+      <!-- Partido adelantado: sus jugadores solo cuentan si ya estaban en el once de
+           su jornada cuando empieza. El plazo de esa jornada dice febrero y
+           engaña, así que se avisa en todas. partido_adelantado_se_alinea_antes.sql -->
+      @for (g of avisosAdelanto(); track g.jornadaId) {
+        <p class="plazo ya adel">
+          <b>Partido adelantado de la Jornada {{ g.numero }}:</b> {{ g.partidos.join(' y ') }}.
+          Si quieres a jugadores de esos clubes en la Jornada {{ g.numero }}, manda ese once antes:
+          en cuanto empieza su partido se quedan fijos (y los demás los puedes cambiar hasta que cierre).
+          @if (jornada()?.id !== g.jornadaId) {
+            <button class="atajo" (click)="irAJornadaId(g.jornadaId)">Ir a la Jornada {{ g.numero }}</button>
+          }
+        </p>
+      }
+
       <!-- Lo que se ve puede ser el once ya mandado o una copia del anterior.
            Sin decirlo, parecía que ya estaba enviado y no lo estaba. -->
       @if (jornada()) {
@@ -849,6 +863,24 @@ export class AlineacionComponent implements OnInit, OnDestroy {
   /** Si no la hay, de qué jornada se ha copiado el borrador que se está viendo. */
   copiadaDe = signal<number | null>(null);
   plantilla = signal<ItemPlantilla[]>([]);
+  /** Partidos adelantados por jugar en las próximas dos semanas, de cualquier jornada. */
+  adelantos = signal<{ jornadaId: string; numero: number; local: string; visitante: string; fecha: string }[]>([]);
+  /** Agrupados por jornada, para un aviso por cada una. */
+  avisosAdelanto = computed(() => {
+    const por = new Map<string, { jornadaId: string; numero: number; partidos: string[] }>();
+    for (const a of this.adelantos()) {
+      const g = por.get(a.jornadaId) ?? { jornadaId: a.jornadaId, numero: a.numero, partidos: [] };
+      g.partidos.push(`${a.local} - ${a.visitante} (${this.fechaCorta(a.fecha)})`);
+      por.set(a.jornadaId, g);
+    }
+    return [...por.values()];
+  });
+  irAJornadaId(id: string) {
+    const j = this.jornadasComp().find((x) => x.id === id);
+    if (j) this.seleccionarJornada(j);
+  }
+  /** La plantilla de verdad; `plantilla` le suma los congelados que ya no son tuyos. */
+  private plantillaPropia: ItemPlantilla[] = [];
   puntos = signal<Record<string, number>>({});
   titulares = signal<string[]>([]);
   banca = signal<{ id: string; lineas: string[] }[]>([]);
@@ -1152,7 +1184,7 @@ export class AlineacionComponent implements OnInit, OnDestroy {
       const [comps, plant, pts] = await Promise.all([
         this.falm.competiciones(), this.falm.miPlantilla(eq.id), this.falm.puntosEquipo(eq.id),
       ]);
-      this.plantilla.set(plant); this.puntos.set(pts);
+      this.plantillaPropia = plant; this.plantilla.set(plant); this.puntos.set(pts);
       this.falm.infraccionesPlantilla(eq.id).then((i) => this.inf.set(i)).catch(() => {});
       const orden = { LIGA: 0, CHAMPIONS: 1, CLAUSURA: 2 } as Record<string, number>;
       comps.sort((a, b) => (orden[a.tipo] ?? 9) - (orden[b.tipo] ?? 9));
@@ -1175,6 +1207,8 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     this.jornadasComp.set(js);
     this.falm.jornadasDobles(js.map((x) => x.id))
       .then((d) => this.dobles.set(d)).catch(() => {});
+    this.adelantos.set([]);
+    this.falm.partidosAdelantados(js).then((a) => this.adelantos.set(a)).catch(() => {});
     const proxima = this.porDefecto();
     if (proxima) await this.seleccionarJornada(proxima);
     else { this.jornada.set(null); this.limpiar(); }
@@ -1186,7 +1220,9 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     this.ctx.set({});
     this.falm.contextoJornada(j.id).then((c) => this.ctx.set(c)).catch(() => {});
     this.yaJugaron.set({});
-    this.falm.noAlineables(j.id).then((m) => this.yaJugaron.set(m)).catch(() => {});
+    this.plantilla.set(this.plantillaPropia);
+    const noAli = this.falm.noAlineables(j.id).catch(() => ({} as Record<string, string>));
+    noAli.then((m) => this.yaJugaron.set(m));
     this.copiadaDe.set(null);
     this.borradores.clear();
     const eq = this.equipo(); if (!eq) return;
@@ -1199,6 +1235,21 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     await Promise.all(ps.map(async (p) => {
       guard[p.id] = await this.falm.getAlineacion(eq.id, j.id, p.id).catch(() => null);
     }));
+
+    // Partido adelantado: quien quedó congelado en el once cuenta aunque ya no
+    // sea tuyo (vale el que estaba al mandarlo). Se añade a la lista solo en esta
+    // jornada para que se vea y se reenvíe tal cual; si no, la base rebotaría el
+    // envío por «no se puede quitar».
+    const m = await noAli;
+    const propios = new Set(this.plantillaPropia.map((p) => p.activo_id));
+    const sueltos = [...new Set(Object.values(guard).flatMap((g) => g?.jugadores ?? [])
+      .map((x) => x.activo_id))].filter((id) => !propios.has(id) && m[id] === 'CONGELADO');
+    if (sueltos.length) {
+      const extra = await this.falm.activosComoPlantilla(sueltos).catch(() => [] as ItemPlantilla[]);
+      if (this.jornada()?.id !== j.id) return;
+      this.plantilla.set([...this.plantillaPropia, ...extra]);
+    }
+    if (this.jornada()?.id !== j.id) return;
     this.guardadas.set(guard);
     this.partidoSel.set(ps[0]?.id ?? null);
     this.cargarPartido(ps[0]?.id ?? null);
