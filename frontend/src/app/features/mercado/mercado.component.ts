@@ -179,6 +179,11 @@ export class MercadoComponent implements OnInit {
   libre = computed(() => this.vista() === 'libres');
   equipoFiltro = signal('');
   acum = signal<Record<number, PuntosJugador>>({});
+  /**
+   * Puntos de las porterías fichadas (activo_id -> puntos). Una portería no
+   * tiene ext_id de jugador, así que `acum` no la conoce y salía siempre a 0.
+   */
+  private ptsPorteria = signal<Record<string, number>>({});
   texto = signal('');
   posFiltro = signal('');
   cargando = signal(true);
@@ -261,10 +266,18 @@ export class MercadoComponent implements OnInit {
   private async cargarFichados() {
     if (this.fichados().length) return;
     try { this.fichados.set(await this.falm.mercadoFichado()); }
-    catch (e: any) { this.error.set(e?.message ?? 'Error cargando las plantillas'); }
+    catch (e: any) { this.error.set(e?.message ?? 'Error cargando las plantillas'); return; }
+    // Las porterías puntúan por activo: se piden a puntos_equipo, la misma que
+    // usa Plantilla. Es un extra: si falla, se quedan a 0 como antes.
+    Promise.all(this.equipos().map((e) => this.falm.puntosEquipo(e.id)))
+      .then((rs) => this.ptsPorteria.set(Object.assign({}, ...rs)))
+      .catch(() => {});
   }
 
-  ptsDe(a: Fila) { return a.ext_id != null ? Number(this.acum()[a.ext_id]?.puntosTotales ?? 0) : 0; }
+  ptsDe(a: Fila) {
+    if (a.tipo === 'DEFENSA') return Number(this.ptsPorteria()[a.activo_id] ?? 0);
+    return a.ext_id != null ? Number(this.acum()[a.ext_id]?.puntosTotales ?? 0) : 0;
+  }
 
   /**
    * La cara del activo. Una portería no tiene retrato propio, así que lleva la
