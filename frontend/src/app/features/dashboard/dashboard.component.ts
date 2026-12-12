@@ -232,6 +232,8 @@ interface Once { equipo: string; formacion: string; campo: EnCampo[]; banca: EnB
                       @if (enMarcha()) {
                         @if (j.jugo) {
                           <span class="pts num" [class.cero]="!j.pts">{{ j.pts ?? 0 }}</span>
+                        } @else if (j.pendiente) {
+                          <span class="pts num nj">···</span>
                         } @else {
                           <span class="pts num nj">–</span>
                         }
@@ -261,6 +263,8 @@ interface Once { equipo: string; formacion: string; campo: EnCampo[]; banca: EnB
                         @if (enMarcha()) {
                           @if (b.jugo) {
                             <span class="pts num" [class.cero]="!b.pts">{{ b.pts ?? 0 }}</span>
+                          } @else if (b.pendiente) {
+                            <span class="pts num nj">···</span>
                           } @else {
                             <span class="pts num nj">–</span>
                           }
@@ -275,6 +279,10 @@ interface Once { equipo: string; formacion: string; campo: EnCampo[]; banca: EnB
             }
           </div>
 
+          @if (enMarcha() && hayPendientes()) {
+            <p class="leyenda"><b>···</b> aún no están sus puntos: no ha jugado o falta la nota
+              de la prensa, que entra sola.</p>
+          }
           <a class="cambiar" routerLink="/alineacion">Cambiar mi alineación</a>
         </section>
       }
@@ -383,6 +391,7 @@ interface Once { equipo: string; formacion: string; campo: EnCampo[]; banca: EnB
        de la tabla con caja propia. Ahí el club no se veía y el orden de entrada
        (1, 2) se leía como puntos, al lado de los puntos de verdad. Quién cubre
        qué zona y en qué orden se gestiona en Alineación, que es su sitio. */
+    .leyenda { margin: 0; padding: 10px 14px; font-size: var(--t-sm); color: var(--text2); }
     .esperando { margin: 0; padding: 22px 14px; font-size: var(--t-sm); color: var(--text2); }
 
     .cambiar { display: block; text-align: center; margin: 14px 0 0;
@@ -525,6 +534,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
   /** Mi once y el del rival, en ese orden. */
   lados = computed<Once[]>(() => [this.mio(), this.rival()].filter((o): o is Once => !!o));
+  /** Si alguien espera puntos, hay que explicar los puntos suspensivos. */
+  hayPendientes = computed(() => this.lados().some((o) =>
+    [...o.campo, ...o.banca].some((j) => !j.jugo && j.pendiente)));
   /** Los once, de portería a delantera. */
   once(o: Once) { return ORDEN.flatMap((pos) => o.campo.filter((j) => j.pos === pos)); }
   /**
@@ -536,8 +548,10 @@ export class DashboardComponent implements OnInit, OnDestroy {
       // Mientras su club tenga el partido por jugar no ha fallado nadie: eso es
       // esperar, no caerse, y se pintaba igual que una baja.
       if (j.pendiente) {
-        if (titular) return 'Aún no ha jugado';
-        return j.espera ? `Aún no ha jugado · si juega, entra por ${j.espera}` : 'Aún no ha jugado · en el banquillo';
+        // Pendiente es tambien el que ya jugo y espera la nota de la prensa.
+        const aun = 'Aún no están sus puntos: no ha jugado o falta la nota de la prensa';
+        if (titular) return aun;
+        return j.espera ? `${aun} · si juega, entra por ${j.espera}` : `${aun} · en el banquillo`;
       }
       if (titular && j.releva) return `No jugó · entra ${j.releva} en su lugar`;
       return titular && j.espera ? `No jugó · espera a ${j.espera}, que aún no ha jugado` : 'No jugó';
