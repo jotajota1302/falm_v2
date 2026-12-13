@@ -205,7 +205,9 @@ export interface Alineado {
   activo_id: string;
   rol: RolAlineacion;
   lineas: string[];   // para SUPLENTE: DEFENSA/MEDIO/DELANTERO que cubre; vacío en titular
-  orden: number;      // prioridad (en el banquillo)
+  orden: number;      // posición en la lista del banquillo
+  /** Suplente: su puesto en cada zona que cubre. Nulo en las de antes del cambio: manda `orden`. */
+  orden_linea?: Record<string, number> | null;
 }
 
 /**
@@ -828,7 +830,7 @@ export class FalmService {
                       enfrentamientoId?: string | null): Promise<AlineacionGuardada | null> {
     let q = this.sb.client
       .from('alineacion')
-      .select('id, formacion, enfrentamiento_id, alineacion_activo(activo_id, rol, lineas, orden)')
+      .select('id, formacion, enfrentamiento_id, alineacion_activo(activo_id, rol, lineas, orden, orden_linea)')
       .eq('equipo_falm_id', equipoId)
       .eq('jornada_falm_id', jornadaFalmId);
     if (enfrentamientoId) q = q.eq('enfrentamiento_id', enfrentamientoId);
@@ -954,7 +956,8 @@ export class FalmService {
   /** Convierte filas alineacion_activo en la lista Alineado ordenada. */
   private aMapa(filas: any[]): Alineado[] {
     return (filas ?? [])
-      .map((aa) => ({ activo_id: aa.activo_id, rol: aa.rol as RolAlineacion, lineas: aa.lineas ?? [], orden: aa.orden ?? 0 }))
+      .map((aa) => ({ activo_id: aa.activo_id, rol: aa.rol as RolAlineacion, lineas: aa.lineas ?? [], orden: aa.orden ?? 0,
+                      orden_linea: aa.orden_linea ?? null }))
       .sort((a, b) => a.orden - b.orden);
   }
 
@@ -967,7 +970,7 @@ export class FalmService {
   async ultimaAlineacion(equipoId: string, competicionId?: string, antesDe?: number): Promise<AlineacionGuardada | null> {
     const { data, error } = await this.sb.client
       .from('alineacion')
-      .select('formacion, jornada_falm:jornada_falm_id!inner (numero, competicion_id), alineacion_activo(activo_id, rol, lineas, orden)')
+      .select('formacion, jornada_falm:jornada_falm_id!inner (numero, competicion_id), alineacion_activo(activo_id, rol, lineas, orden, orden_linea)')
       .eq('equipo_falm_id', equipoId);
     if (error) throw error;
     let filas: any[] = data ?? [];
@@ -1015,6 +1018,7 @@ export class FalmService {
       activo: j.activo_id, rol: j.rol,
       lineas: j.rol === 'SUPLENTE' ? (j.lineas ?? []) : null,
       orden: j.orden ?? i + 1,
+      orden_linea: j.rol === 'SUPLENTE' ? (j.orden_linea ?? null) : null,
     }));
     // Sin partido, Postgres lo guarda en todos los de esa jornada: en una doble
     // el mismo once contra los dos rivales, que es lo que valía hasta ahora.

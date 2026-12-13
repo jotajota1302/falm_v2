@@ -11,6 +11,9 @@ const ETI: Record<string, string> = { PORTERO: 'Portero', DEFENSA: 'Defensa', ME
 const ABR: Record<string, string> = { PORTERO: 'POR', DEFENSA: 'DEF', MEDIO: 'MED', DELANTERO: 'DEL' };
 const LINEAS = ['DEFENSA', 'MEDIO', 'DELANTERO'];
 
+/** Un suplente: qué zonas cubre y en qué puesto entra en cada una, que no tiene por qué ser el mismo. */
+interface EnBanquillo { id: string; lineas: string[]; puesto: Record<string, number>; }
+
 /** Once: campo por huecos de formación (toca el hueco → elige) + banquillo multi-línea. */
 @Component({
   selector: 'app-alineacion',
@@ -218,7 +221,7 @@ const LINEAS = ['DEFENSA', 'MEDIO', 'DELANTERO'];
         <div class="banco">
           <div class="bh">
             <h3>Banquillo</h3>
-            <span class="bn">{{ banca().length }} suplente@if (banca().length !== 1) { s }</span>
+            <span class="bn">{{ banca().length }} suplente@if (banca().length !== 1) { s }@if (plazas() > banca().length) { · {{ plazas() }} de 6 plazas }</span>
           </div>
 
           @for (l of lineas; track l) {
@@ -795,7 +798,7 @@ export class AlineacionComponent implements OnInit, OnDestroy {
    * Lo que se lleva a medias en cada partido. Sin esto, cambiar de pestaña para
    * mirar el otro once se comia lo que llevaras tocado en este.
    */
-  private borradores = new Map<string, { f: string; t: string[]; b: { id: string; lineas: string[] }[] }>();
+  private borradores = new Map<string, { f: string; t: string[]; b: EnBanquillo[] }>();
 
   /** El otro partido de la jornada, si es doble. */
   otroPartido = computed<PartidoDeJornada | null>(() =>
@@ -828,17 +831,37 @@ export class AlineacionComponent implements OnInit, OnDestroy {
    * El once que hay puesto, resumido en una cadena: sirve para decir si lo que
    * se ve es exactamente lo guardado y si los dos partidos llevan lo mismo.
    */
-  private firma(f: string, tit: string[], ban: { id: string; lineas: string[] }[]): string {
+  private firma(f: string, tit: string[], ban: EnBanquillo[]): string {
     return `${f}|${[...tit].sort().join(',')}|` +
-      ban.map((b) => `${b.id}:${[...b.lineas].sort().join('/')}`).join(',');
+      LINEAS.map((l) => this.cola(ban, l).map((b) => b.id).join(',')).join('/');
   }
   private firmaDe(a: AlineacionGuardada | null | undefined): string {
     if (!a) return '';
     return this.firma(
       a.formacion || '4-4-2',
       a.jugadores.filter((j) => j.rol === 'TITULAR').map((j) => j.activo_id),
-      a.jugadores.filter((j) => j.rol === 'SUPLENTE').sort((x, y) => x.orden - y.orden)
-        .map((j) => ({ id: j.activo_id, lineas: j.lineas?.length ? j.lineas : ['MEDIO'] })));
+      this.banquilloDe(a));
+  }
+  /**
+   * El banquillo de una alineación guardada. Las de antes solo traen un orden
+   * para todas las zonas: vale como puesto en cada una, que es como se veían.
+   */
+  private banquilloDe(a: AlineacionGuardada): EnBanquillo[] {
+    return a.jugadores.filter((j) => j.rol === 'SUPLENTE').sort((x, y) => x.orden - y.orden)
+      .map((j) => {
+        const lineas = j.lineas?.length ? j.lineas : ['MEDIO'];
+        return { id: j.activo_id, lineas,
+                 puesto: Object.fromEntries(lineas.map((l) => [l, j.orden_linea?.[l] ?? j.orden])) };
+      });
+  }
+  /** Los que cubren una zona, en el orden en que entrarían en ella. */
+  private cola(ban: EnBanquillo[], l: string): EnBanquillo[] {
+    return ban.filter((b) => b.lineas.includes(l)).sort((a, b) => (a.puesto[l] ?? 99) - (b.puesto[l] ?? 99));
+  }
+  /** Añade una zona a un suplente, el último de esa cola y sin mover a nadie. */
+  private conLinea(b: EnBanquillo, l: string): EnBanquillo {
+    const ultimo = Math.max(0, ...this.cola(this.banca(), l).map((x) => x.puesto[l] ?? 0));
+    return { ...b, lineas: [...b.lineas, l], puesto: { ...b.puesto, [l]: ultimo + 1 } };
   }
   private firmaActual(): string {
     return this.firma(this.formacion(), this.titulares(), this.banca());
@@ -883,7 +906,7 @@ export class AlineacionComponent implements OnInit, OnDestroy {
   private plantillaPropia: ItemPlantilla[] = [];
   puntos = signal<Record<string, number>>({});
   titulares = signal<string[]>([]);
-  banca = signal<{ id: string; lineas: string[] }[]>([]);
+  banca = signal<EnBanquillo[]>([]);
   picker = signal<{ pos?: string; banca?: boolean; reemplazar?: string } | null>(null);
   cargando = signal(true);
   guardando = signal(false);
@@ -1087,8 +1110,8 @@ export class AlineacionComponent implements OnInit, OnDestroy {
       // vez de duplicarlo: un mismo suplente puede tapar dos huecos distintos.
       const ya = this.banca().some((x) => x.id === j.activo_id);
       this.banca.update((b) => ya
-        ? b.map((x) => x.id === j.activo_id ? { ...x, lineas: [...x.lineas, l] } : x)
-        : [...b, { id: j.activo_id, lineas: [l] }]);
+        ? b.map((x) => x.id === j.activo_id ? this.conLinea(x, l) : x)
+        : [...b, this.conLinea({ id: j.activo_id, lineas: [], puesto: {} }, l)]);
       this.aviso.set('');
       this.picker.set(null);
       return;
@@ -1121,7 +1144,7 @@ export class AlineacionComponent implements OnInit, OnDestroy {
   }
   /** Quién cubre una línea, en el orden en que entrarían. */
   colaDe(l: string) {
-    const c = this.banca().filter((b) => b.lineas.includes(l));
+    const c = this.cola(this.banca(), l);
     return c.length ? c : null;
   }
   fotoDe(id: string) { return this.plantilla().find((p) => p.activo_id === id)?.foto ?? null; }
@@ -1134,17 +1157,16 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     return { eti: this.abr(j.posicion), distinta: j.posicion !== p.pos };
   }
 
-  /** Mover dentro de una línea mueve al suplente en la lista general, que es
-   *  donde vive el orden: basta con intercambiarlo con su vecino en esa cola. */
+  /** Se cambia el puesto con el vecino solo en esta zona: en las demás que
+   *  cubra cada uno, todo sigue como estaba. */
   private moverEn(l: string, i: number, paso: number) {
-    const cola = this.banca().filter((b) => b.lineas.includes(l));
+    const cola = this.cola(this.banca(), l);
     const a = cola[i], b = cola[i + paso];
     if (!a || !b) return;
-    const lista = [...this.banca()];
-    const ia = lista.findIndex((x) => x.id === a.id);
-    const ib = lista.findIndex((x) => x.id === b.id);
-    [lista[ia], lista[ib]] = [lista[ib], lista[ia]];
-    this.banca.set(lista);
+    const pa = a.puesto[l], pb = b.puesto[l];
+    this.banca.update((arr) => arr.map((x) =>
+      x.id === a.id ? { ...x, puesto: { ...x.puesto, [l]: pb } }
+      : x.id === b.id ? { ...x, puesto: { ...x.puesto, [l]: pa } } : x));
   }
   subirEn(l: string, i: number) { this.moverEn(l, i, -1); }
   bajarEn(l: string, i: number) { this.moverEn(l, i, 1); }
@@ -1155,22 +1177,25 @@ export class AlineacionComponent implements OnInit, OnDestroy {
    * (Antes esto pasaba por toggleLinea, que se negaba a dejar a nadie sin
    * líneas y salía sin hacer nada: el aspa no borraba.)
    */
-  quitarLinea(b: { id: string; lineas: string[] }, l: string) {
+  quitarLinea(b: EnBanquillo, l: string) {
     const next = b.lineas.filter((x) => x !== l);
     this.aviso.set('');
     if (!next.length) { this.fueraId(b.id); return; }
     this.banca.update((arr) => arr.map((x) => x.id === b.id ? { ...x, lineas: next } : x));
   }
 
+  /** Plazas ocupadas, dos por zona: quien cubre dos zonas cuenta en las dos,
+   *  por eso con seis plazas llenas puede haber cinco suplentes. */
+  plazas() { return this.banca().reduce((n, b) => n + b.lineas.length, 0); }
   cubren(l: string) { return this.banca().filter((b) => b.lineas.includes(l)).length; }
-  toggleLinea(b: { id: string; lineas: string[] }, l: string) {
+  toggleLinea(b: EnBanquillo, l: string) {
     if (b.lineas.includes(l)) { this.quitarLinea(b, l); return; }
     if (this.cubren(l) >= 2) {
       this.aviso.set(`Ya hay 2 suplentes cubriendo ${this.abr(l)} (máximo por zona).`);
       return;
     }
     this.aviso.set('');
-    this.banca.update((arr) => arr.map((x) => x.id === b.id ? { ...x, lineas: [...x.lineas, l] } : x));
+    this.banca.update((arr) => arr.map((x) => x.id === b.id ? this.conLinea(x, l) : x));
   }
 
   ngOnDestroy() { clearInterval(this.reloj); }
@@ -1269,7 +1294,7 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     const id = this.partidoSel(); if (!id) return;
     this.borradores.set(id, {
       f: this.formacion(), t: [...this.titulares()],
-      b: this.banca().map((x) => ({ id: x.id, lineas: [...x.lineas] })),
+      b: [...this.banca()],
     });
   }
   /** Lo que se enseña de un partido: lo que llevabas a medias, o lo guardado. */
@@ -1278,7 +1303,7 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     const bor = enfId ? this.borradores.get(enfId) : null;
     if (bor) {
       this.formacion.set(bor.f); this.titulares.set(bor.t);
-      this.banca.set(bor.b.map((x) => ({ id: x.id, lineas: [...x.lineas] })));
+      this.banca.set(bor.b);
       return;
     }
     const ali = enfId ? this.guardadas()[enfId] : null;
@@ -1292,8 +1317,7 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     const enP = new Set(this.plantilla().map((p) => p.activo_id));
     this.formacion.set(ali.formacion || '4-4-2');
     this.titulares.set(ali.jugadores.filter((j) => j.rol === 'TITULAR' && enP.has(j.activo_id)).map((j) => j.activo_id));
-    this.banca.set(ali.jugadores.filter((j) => j.rol === 'SUPLENTE' && enP.has(j.activo_id))
-      .sort((a, b) => a.orden - b.orden).map((j) => ({ id: j.activo_id, lineas: j.lineas?.length ? j.lineas : ['MEDIO'] })));
+    this.banca.set(this.banquilloDe(ali).filter((b) => enP.has(b.id)));
   }
 
   async repetirUltima() {
@@ -1434,7 +1458,9 @@ export class AlineacionComponent implements OnInit, OnDestroy {
     const eq = this.equipo(); const jor = this.jornada(); if (!eq || !jor) return;
     const jugadores: Alineado[] = [
       ...this.titulares().map((id) => ({ activo_id: id, rol: 'TITULAR' as const, lineas: [], orden: 0 })),
-      ...this.banca().map((b, i) => ({ activo_id: b.id, rol: 'SUPLENTE' as const, lineas: b.lineas, orden: i + 1 })),
+      ...this.banca().map((b, i) => ({ activo_id: b.id, rol: 'SUPLENTE' as const, lineas: b.lineas, orden: i + 1,
+        orden_linea: Object.fromEntries(b.lineas.map((l) =>
+          [l, this.cola(this.banca(), l).findIndex((x) => x.id === b.id) + 1])) })),
     ];
 
     // Sin partido, Postgres lo escribe en todos los de la jornada.
