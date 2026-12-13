@@ -115,12 +115,52 @@ begin
     return 'Cada suplente tiene que cubrir defensa, medio o delantero';
   end if;
 
+  -- Un portero o una porteria no tapan huecos de campo.
+  if exists (select 1 from jsonb_array_elements(p_jugadores) j
+               left join falm.activo a on a.id = (j->>'activo')::uuid
+               left join falm.jugador_lfp jl on jl.id = a.jugador_lfp_id
+              where j->>'rol' = 'SUPLENTE'
+                and coalesce(jl.posicion::text, '') not in ('DEFENSA','MEDIO','DELANTERO')) then
+    return 'De suplente solo pueden ir defensas, medios y delanteros';
+  end if;
+
+  -- Dos en el mismo puesto de una zona: no se sabria quien entra antes.
+  if exists (select 1 from jsonb_array_elements(p_jugadores) j
+              cross join lateral jsonb_array_elements_text(
+                case when j->>'rol' = 'SUPLENTE' then j->'lineas' else '[]'::jsonb end) l
+              group by l
+             having count(*) <> count(distinct coalesce((j->'orden_linea'->>l)::int, (j->>'orden')::int))) then
+    return 'Cada suplente necesita un puesto distinto en su zona';
+  end if;
+
   select string_agg(z.l, ', ') into v_msg from (
     select l from jsonb_array_elements(p_jugadores) j
      cross join lateral jsonb_array_elements_text(
        case when j->>'rol' = 'SUPLENTE' then j->'lineas' else '[]'::jsonb end) l
      group by l having count(*) > 2) z;
   if v_msg is not null then return 'Como mucho dos suplentes por zona: sobran en ' || v_msg; end if;
+
+  -- Contra lo que ya haya en ESTE partido: en una doble hay dos onces y pueden ser
+  -- distintos. Si en este aun no hay ninguno, vale el mismo que el del otro, que es
+  -- lo que heredaria.
+  if exists (select 1 from falm.alineacion al where al.equipo_falm_id = p_equipo and al.enfrentamiento_id = p_enf) then
+
+  with prev as (
+    select aa.activo_id, aa.rol::text as rol from falm.alineacion al
+      join falm.alineacion_activo aa on aa.alineacion_id = al.id
+     where al.equipo_falm_id = p_equipo and al.enfrentamiento_id = p_enf
+  ), nuevo as (
+    select (j->>'activo')::uuid as activo_id, j->>'rol' as rol
+      from jsonb_array_elements(p_jugadores) j where j->>'rol' is not null
+  )
+  select string_agg(coalesce(jl.nombre, el.nombre), ', ') into v_msg
+    from prev p full join nuevo n on n.activo_id = p.activo_id
+    join falm.activos_no_editables(p_jornada) ne on ne.activo_id = coalesce(p.activo_id, n.activo_id) and ne.motivo = 'CONGELADO'
+    join falm.activo a on a.id = ne.activo_id
+    left join falm.jugador_lfp jl on jl.id = a.jugador_lfp_id
+    left join falm.equipo_lfp el on el.id = a.equipo_lfp_id
+   where p.rol is distinct from n.rol;
+  if v_msg is not null then return 'No se puede cambiar, ya ha jugado: ' || v_msg; end if;
 
   -- Quien ya ha jugado su partido adelantado no se mueve de puesto: subirlo o
   -- bajarlo sabiendo lo que ha puntuado seria jugar con ventaja.
@@ -143,6 +183,8 @@ begin
     join falm.activo a on a.id = ne.activo_id join falm.jugador_lfp jl on jl.id = a.jugador_lfp_id
    where n.puesto is distinct from v.puesto;
   if v_msg is not null then return 'No se puede mover en el banquillo, ya ha jugado: ' || v_msg; end if;
+
+  end if;
 
   select jsonb_agg(jsonb_build_object('k', s.n, 'pos', s.pos, 'ord', s.ord) order by s.n) into v_supl
     from (select j.n, jl.posicion::text as pos,
@@ -399,8 +441,10 @@ begin
   end into v_msg from c, f;
   if v_msg is not null then raise exception '%', v_msg; end if;
 
-  v_msg := falm._banquillo_mal(p_equipo, p_jornada, v_enfs[1], p_formacion, p_jugadores);
-  if v_msg is not null then raise exception '%', v_msg; end if;
+  foreach v_enf in array v_enfs loop
+    v_msg := falm._banquillo_mal(p_equipo, p_jornada, v_enf, p_formacion, p_jugadores);
+    if v_msg is not null then raise exception '%', v_msg; end if;
+  end loop;
 
   foreach v_enf in array v_enfs loop
     insert into falm.alineacion(equipo_falm_id, jornada_falm_id, formacion, enfrentamiento_id)
