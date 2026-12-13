@@ -17,6 +17,9 @@
 --   3. si sigue empatado, cada uno en su posicion de verdad.
 -- Con un hueco solo, es sencillamente el primero de esa zona que juega.
 --
+-- OJO: el reparto, once_resuelto y guardar_alineacion de aqui los sustituye
+-- banquillo_criterio.sql, del mismo dia.
+--
 -- Respaldo antes: select falm.respaldo_crear('antes-de-banquillo-por-zona');
 
 begin;

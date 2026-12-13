@@ -1342,65 +1342,48 @@ export class AlineacionComponent implements OnInit, OnDestroy {
    * acaba con un medio menos y un delantero más. Con dos de esas en un 4-4-2
    * se sale un 4-2-4, que no es formación legal y luego da problemas.
    *
-   * Aquí se recorren todas las combinaciones de bajas y entradas posibles y se
-   * comprueba que ninguna deje al equipo, ya completo, en una formación que no
-   * existe. Devuelve un ejemplo del problema, o null si no lo hay.
+   * Aquí se prueban todas las bajas y todos los suplentes que podrían haber
+   * jugado, con el mismo reparto que hace la base de datos: los huecos se tapan
+   * por defensas, medios y delanteros, y en cada zona entra el primero de su
+   * cola que no esté ya dentro. Un equipo incompleto vale si cabe en alguna
+   * formación permitida. Devuelve un ejemplo del problema, o null si no lo hay.
+   * La base lo vuelve a comprobar al guardar (falm._formacion_indebida).
    */
   private formacionImposible(): string | null {
+    const banca = this.banca();
+    const pos = new Map(banca.map((b) => [b.id, this.posDe(b.id)]));
+    // Si cada uno cubre solo su posición, la formación no puede cambiar.
+    if (banca.every((b) => b.lineas.every((l) => l === pos.get(b.id)))) return null;
     const cupos = this.cupos();
-    const base: Record<string, number> = {
-      DEFENSA: cupos['DEFENSA'], MEDIO: cupos['MEDIO'], DELANTERO: cupos['DELANTERO'],
-    };
-    const supl = this.banca().map((b) => ({
-      nombre: this.nombreDe(b.id),
-      pos: this.plantilla().find((p) => p.activo_id === b.id)?.posicion ?? 'MEDIO',
-      lineas: b.lineas,
-    }));
-    if (!supl.length) return null;
+    const legales = FORMACIONES.map((f) => f.split('-').map(Number));
+    const colas = LINEAS.map((l) => this.cola(banca, l).map((b) => b.id));
+    // Más de dos bajas en una zona no meten a nadie más: no hay más suplentes.
+    const bajas = LINEAS.map((l) => Math.min(2, cupos[l]));
 
-    const legales = new Set(FORMACIONES);
-    let fallo: string | null = null;
-
-    // Cada combinación de bajas por línea: cuántos defensas, medios y
-    // delanteros del once podrían no llegar a jugar.
-    for (let bd = 0; bd <= base['DEFENSA'] && !fallo; bd++) {
-      for (let bm = 0; bm <= base['MEDIO'] && !fallo; bm++) {
-        for (let bl = 0; bl <= base['DELANTERO'] && !fallo; bl++) {
-          const huecos = [
-            ...Array(bd).fill('DEFENSA'), ...Array(bm).fill('MEDIO'), ...Array(bl).fill('DELANTERO'),
-          ];
-          if (!huecos.length || huecos.length > supl.length) continue;
-
-          // Todas las formas en que los suplentes pueden tapar esos huecos.
-          const probar = (i: number, libres: string[], dentro: typeof supl): void => {
-            if (fallo) return;
-            if (!libres.length) {
-              // Equipo completo otra vez: ¿en qué formación queda?
-              const real = {
-                DEFENSA: base['DEFENSA'] - bd, MEDIO: base['MEDIO'] - bm, DELANTERO: base['DELANTERO'] - bl,
-              } as Record<string, number>;
-              for (const e of dentro) real[e.pos] = (real[e.pos] ?? 0) + 1;
-              const f = `${real['DEFENSA']}-${real['MEDIO']}-${real['DELANTERO']}`;
-              if (!legales.has(f)) {
-                const quien = dentro.map((e) => e.nombre).join(' y ');
-                fallo = `Si te fallan ${huecos.length} y entra${dentro.length > 1 ? 'n' : ''} ${quien},`
-                      + ` el equipo queda en ${f}, que no es una formación permitida.`
-                      + ` Revisa qué líneas cubre${dentro.length > 1 ? 'n' : ''}.`;
-              }
-              return;
-            }
-            if (i >= supl.length) return;   // quedan huecos sin tapar: eso sí vale
-            probar(i + 1, libres, dentro);  // este suplente no entra
-            const j = libres.findIndex((l) => supl[i].lineas.includes(l));
-            if (j >= 0) {
-              probar(i + 1, libres.filter((_, k) => k !== j), [...dentro, supl[i]]);
-            }
-          };
-          probar(0, huecos, []);
+    for (let quienes = 1; quienes < 1 << banca.length; quienes++) {
+      const juega = new Set(banca.filter((_, i) => (quienes >> i) & 1).map((b) => b.id));
+      for (let d = 0; d <= bajas[0]; d++) for (let m = 0; m <= bajas[1]; m++) for (let a = 0; a <= bajas[2]; a++) {
+        const faltan = [d, m, a];
+        const dentro = new Set<string>();
+        const queda = LINEAS.map((l, i) => cupos[l] - faltan[i]);
+        LINEAS.forEach((_, i) => {
+          let huecos = faltan[i];
+          for (const id of colas[i]) {
+            if (!huecos) break;
+            if (!juega.has(id) || dentro.has(id)) continue;
+            dentro.add(id); huecos--;
+            queda[LINEAS.indexOf(pos.get(id)!)]++;
+          }
+        });
+        if (!legales.some((f) => queda.every((n, i) => n <= f[i]))) {
+          const varios = dentro.size > 1;
+          const quien = [...dentro].map((id) => this.nombreDe(id)).join(' y ');
+          return `Alineación indebida: si entra${varios ? 'n' : ''} ${quien}, el equipo puede quedar en`
+               + ` ${queda.join('-')}, que no es una formación permitida. Revisa qué zonas cubre${varios ? 'n' : ''}.`;
         }
       }
     }
-    return fallo;
+    return null;
   }
 
   /**
