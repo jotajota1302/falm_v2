@@ -71,6 +71,7 @@ import { SubnavComponent, SubnavItem } from '../../shared/subnav.component';
           <span class="der" title="Derrotas por 3 puntos o más (0)">D</span>
           <span class="der">Puntos</span>
           <span class="der" title="Puntos fantasy a favor">A favor</span>
+          <span class="der" title="Puntos fantasy que le han hecho sus rivales">En contra</span>
           <span class="der">Beneficio</span>
         </div>
         @for (f of filas(); track f.equipo_falm_id; let i = $index) {
@@ -91,10 +92,13 @@ import { SubnavComponent, SubnavItem } from '../../shared/subnav.component';
             <span class="der num sec">{{ f.derrotas }}</span>
             <span class="der num pts">{{ f.puntos_clasificacion }}</span>
             <span class="der num sec">{{ f.puntos_favor }}</span>
+            <span class="der num sec">{{ f.puntos_contra }}</span>
             <span class="der num ben" [class.neg]="beneficio(f.equipo_nombre) < 0"
                   [class.cero]="beneficio(f.equipo_nombre) === 0">
               {{ beneficio(f.equipo_nombre) > 0 ? '+' : '' }}{{ beneficio(f.equipo_nombre) }}<small>€</small>
             </span>
+            <!-- Solo en el móvil, donde no caben las dos columnas. -->
+            <span class="fc"><b class="num">{{ f.puntos_favor }}</b> a favor · <b class="num">{{ f.puntos_contra }}</b> en contra</span>
           </div>
         }
       </div>
@@ -102,6 +106,7 @@ import { SubnavComponent, SubnavItem } from '../../shared/subnav.component';
         Cada cruce reparte 3 puntos: <b>V</b> gana por 3 o más (3–0), <b>Vm</b> gana por menos de 3 (2–1),
         <b>E</b> es diferencia de menos de medio punto (1,5 cada uno), <b>Dm</b> pierde por menos de 3 (1)
         y <b>D</b> pierde por 3 o más (0).
+        <b>En contra</b> son los puntos que le han hecho sus rivales: cuantos menos, más suerte en los emparejamientos.
         La marca de color identifica a cada equipo en el resto de la app. El beneficio suma premios de jornada y de competición.
       </p>
     }
@@ -117,7 +122,7 @@ import { SubnavComponent, SubnavItem } from '../../shared/subnav.component';
     /* La caja y las filas salen de styles.css; aquí, las columnas y lo propio. */
     /* Cinco casillas de resultado, no tres: en FALM se gana por 3 o por 2 y se
        pierde por 0 o por 1. Sin las mínimas, PJ no cuadraba con V+E+D. */
-    .fila { grid-template-columns: 52px 1.9fr 42px 38px 38px 38px 38px 38px 66px 74px 92px; }
+    .fila { grid-template-columns: 52px 1.9fr 42px 38px 38px 38px 38px 38px 66px 74px 88px 92px; }
     /* Los tres primeros cobran el premio: el papel se tiñe, sin medallas.
        Solo con la liga empezada: con todos a cero el orden es el que salga, y
        teñir tres filas anunciaba un podio que todavía no existe. */
@@ -127,6 +132,7 @@ import { SubnavComponent, SubnavItem } from '../../shared/subnav.component';
     .nm { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       color: inherit; text-decoration: none; }
     .nm:hover { text-decoration: underline; }
+    .fc { display: none; }
     .sec { color: var(--text2); }
     .pts { font-weight: 700; }
     .ben { font-weight: 700; color: var(--good); }
@@ -154,7 +160,12 @@ import { SubnavComponent, SubnavItem } from '../../shared/subnav.component';
       .fila { grid-template-columns: 44px 1fr 56px 84px; }
       .fila > :nth-child(3), .fila > :nth-child(4), .fila > :nth-child(5),
       .fila > :nth-child(6), .fila > :nth-child(7), .fila > :nth-child(8),
-      .fila > :nth-child(10) { display: none; }
+      .fila > :nth-child(10), .fila > :nth-child(11) { display: none; }
+      /* A favor y en contra bajan a una segunda línea, del nombre al borde:
+         así se leen sin tener que arrastrar la tabla de lado. */
+      .tabla .fila { row-gap: 3px; }
+      .fc { display: block; grid-column: 2 / -1; font-size: var(--t-xs); color: var(--text2); }
+      .fc b { font-weight: 700; color: var(--text); }
     }
   `],
 })
